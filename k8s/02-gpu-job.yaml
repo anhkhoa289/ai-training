@@ -1,0 +1,102 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: huggingface-training-job
+  namespace: ml-training
+spec:
+  # Số lần retry nếu job fails
+  backoffLimit: 3
+  template:
+    metadata:
+      labels:
+        app: huggingface-training
+    spec:
+      restartPolicy: OnFailure
+
+      # Node selector để chọn nodes có GPU
+      nodeSelector:
+        accelerator: nvidia-gpu
+
+      containers:
+      - name: trainer
+        image: huggingface/transformers-pytorch-gpu:latest
+
+        # Resource requests và limits
+        resources:
+          requests:
+            memory: "16Gi"
+            cpu: "4"
+            nvidia.com/gpu: 1
+          limits:
+            memory: "32Gi"
+            cpu: "8"
+            nvidia.com/gpu: 1
+
+        # Command để chạy training
+        command: ["python"]
+        args:
+          - "/workspace/train.py"
+          - "--model_name_or_path=bert-base-uncased"
+          - "--output_dir=/output/model"
+          - "--num_train_epochs=3"
+          - "--per_device_train_batch_size=16"
+          - "--save_steps=1000"
+          - "--logging_steps=100"
+
+        # Environment variables
+        env:
+        - name: TRANSFORMERS_CACHE
+          value: "/cache/huggingface"
+        - name: HF_HOME
+          value: "/cache/huggingface"
+        - name: CUDA_VISIBLE_DEVICES
+          value: "0"
+        # Hugging Face token (sử dụng secret)
+        - name: HF_TOKEN
+          valueFrom:
+            secretKeyRef:
+              name: huggingface-secret
+              key: token
+
+        # Volume mounts
+        volumeMounts:
+        - name: training-data
+          mountPath: /data
+        - name: output
+          mountPath: /output
+        - name: cache
+          mountPath: /cache
+        - name: workspace
+          mountPath: /workspace
+
+        # Shared memory cho DataLoader workers
+        volumeMounts:
+        - name: dshm
+          mountPath: /dev/shm
+
+      volumes:
+      # PersistentVolumeClaim cho training data
+      - name: training-data
+        persistentVolumeClaim:
+          claimName: training-data-pvc
+
+      # PersistentVolumeClaim cho output models
+      - name: output
+        persistentVolumeClaim:
+          claimName: model-output-pvc
+
+      # PersistentVolumeClaim cho cache
+      - name: cache
+        persistentVolumeClaim:
+          claimName: hf-cache-pvc
+
+      # ConfigMap chứa training script
+      - name: workspace
+        configMap:
+          name: training-scripts
+
+      # Shared memory
+      - name: dshm
+        emptyDir:
+          medium: Memory
+          sizeLimit: "8Gi"

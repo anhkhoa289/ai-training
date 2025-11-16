@@ -1,0 +1,101 @@
+# Multi-stage Dockerfile cho Hugging Face Training
+FROM nvidia/cuda:12.1.0-cudnn8-devel-ubuntu22.04 AS base
+
+# Set environment variables
+ENV DEBIAN_FRONTEND=noninteractive \
+    PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PIP_NO_CACHE_DIR=1 \
+    CUDA_HOME=/usr/local/cuda
+
+# Install system dependencies
+RUN apt-get update && apt-get install -y \
+    python3.10 \
+    python3-pip \
+    python3-dev \
+    git \
+    wget \
+    curl \
+    vim \
+    build-essential \
+    && rm -rf /var/lib/apt/lists/*
+
+# Create symlinks
+RUN ln -s /usr/bin/python3 /usr/bin/python
+
+# Upgrade pip
+RUN pip install --upgrade pip setuptools wheel
+
+# Install PyTorch with CUDA support
+RUN pip install torch torchvision torchaudio --index-url https://download.pytorch.org/whl/cu121
+
+# Install Hugging Face libraries
+RUN pip install \
+    transformers[torch] \
+    datasets \
+    tokenizers \
+    accelerate \
+    evaluate \
+    scikit-learn \
+    scipy \
+    sentencepiece \
+    protobuf
+
+# Install training utilities
+RUN pip install \
+    wandb \
+    tensorboard \
+    mlflow \
+    deepspeed \
+    bitsandbytes \
+    peft \
+    trl
+
+# Install additional tools
+RUN pip install \
+    jupyter \
+    notebook \
+    ipywidgets \
+    matplotlib \
+    seaborn \
+    pandas \
+    numpy
+
+# Set working directory
+WORKDIR /workspace
+
+# Create directories
+RUN mkdir -p /data /output /cache /workspace
+
+# Set Hugging Face cache directory
+ENV TRANSFORMERS_CACHE=/cache/huggingface \
+    HF_HOME=/cache/huggingface \
+    HF_DATASETS_CACHE=/cache/datasets
+
+# Expose ports
+EXPOSE 8888 6006
+
+# Default command
+CMD ["/bin/bash"]
+
+# Development stage
+FROM base AS development
+
+# Install development tools
+RUN pip install \
+    pytest \
+    pytest-cov \
+    black \
+    flake8 \
+    mypy \
+    isort \
+    pre-commit
+
+# Production stage
+FROM base AS production
+
+# Copy training scripts
+COPY scripts/ /workspace/scripts/
+
+# Set entrypoint
+ENTRYPOINT ["python", "/workspace/scripts/train.py"]

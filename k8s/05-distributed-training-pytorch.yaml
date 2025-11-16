@@ -1,0 +1,221 @@
+# PyTorchJob cho distributed training
+# Yêu cầu: Kubeflow Training Operator
+apiVersion: kubeflow.org/v1
+kind: PyTorchJob
+metadata:
+  name: huggingface-distributed-training
+  namespace: ml-training
+spec:
+  # Elastic training - tự động scale
+  elasticPolicy:
+    rdzvBackend: c10d
+    minReplicas: 1
+    maxReplicas: 4
+    maxRestarts: 10
+
+  pytorchReplicaSpecs:
+    # Master node
+    Master:
+      replicas: 1
+      restartPolicy: OnFailure
+      template:
+        metadata:
+          labels:
+            app: pytorch-training
+            role: master
+        spec:
+          nodeSelector:
+            accelerator: nvidia-gpu
+
+          containers:
+          - name: pytorch
+            image: huggingface/transformers-pytorch-gpu:latest
+
+            resources:
+              requests:
+                memory: "32Gi"
+                cpu: "8"
+                nvidia.com/gpu: 2
+              limits:
+                memory: "64Gi"
+                cpu: "16"
+                nvidia.com/gpu: 2
+
+            command:
+              - python
+              - -m
+              - torch.distributed.run
+              - --nproc_per_node=2
+              - --nnodes=2
+              - --node_rank=$(RANK)
+              - --master_addr=$(MASTER_ADDR)
+              - --master_port=$(MASTER_PORT)
+              - /workspace/train_distributed.py
+
+            args:
+              - --model_name_or_path=gpt2
+              - --dataset_name=wikitext
+              - --dataset_config_name=wikitext-2-raw-v1
+              - --per_device_train_batch_size=4
+              - --per_device_eval_batch_size=4
+              - --num_train_epochs=3
+              - --output_dir=/output/model
+              - --do_train
+              - --do_eval
+              - --fp16
+              - --gradient_accumulation_steps=4
+              - --logging_steps=10
+              - --save_steps=500
+              - --evaluation_strategy=steps
+              - --eval_steps=500
+
+            env:
+            - name: TRANSFORMERS_CACHE
+              value: "/cache/huggingface"
+            - name: HF_HOME
+              value: "/cache/huggingface"
+            - name: HF_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: huggingface-secret
+                  key: token
+            - name: WANDB_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: wandb-secret
+                  key: api-key
+            - name: WANDB_PROJECT
+              value: "huggingface-training"
+
+            volumeMounts:
+            - name: training-data
+              mountPath: /data
+            - name: output
+              mountPath: /output
+            - name: cache
+              mountPath: /cache
+            - name: workspace
+              mountPath: /workspace
+            - name: dshm
+              mountPath: /dev/shm
+
+          volumes:
+          - name: training-data
+            persistentVolumeClaim:
+              claimName: training-data-pvc
+          - name: output
+            persistentVolumeClaim:
+              claimName: model-output-pvc
+          - name: cache
+            persistentVolumeClaim:
+              claimName: hf-cache-pvc
+          - name: workspace
+            configMap:
+              name: training-scripts
+          - name: dshm
+            emptyDir:
+              medium: Memory
+              sizeLimit: "16Gi"
+
+    # Worker nodes
+    Worker:
+      replicas: 1
+      restartPolicy: OnFailure
+      template:
+        metadata:
+          labels:
+            app: pytorch-training
+            role: worker
+        spec:
+          nodeSelector:
+            accelerator: nvidia-gpu
+
+          containers:
+          - name: pytorch
+            image: huggingface/transformers-pytorch-gpu:latest
+
+            resources:
+              requests:
+                memory: "32Gi"
+                cpu: "8"
+                nvidia.com/gpu: 2
+              limits:
+                memory: "64Gi"
+                cpu: "16"
+                nvidia.com/gpu: 2
+
+            command:
+              - python
+              - -m
+              - torch.distributed.run
+              - --nproc_per_node=2
+              - --nnodes=2
+              - --node_rank=$(RANK)
+              - --master_addr=$(MASTER_ADDR)
+              - --master_port=$(MASTER_PORT)
+              - /workspace/train_distributed.py
+
+            args:
+              - --model_name_or_path=gpt2
+              - --dataset_name=wikitext
+              - --dataset_config_name=wikitext-2-raw-v1
+              - --per_device_train_batch_size=4
+              - --per_device_eval_batch_size=4
+              - --num_train_epochs=3
+              - --output_dir=/output/model
+              - --do_train
+              - --do_eval
+              - --fp16
+              - --gradient_accumulation_steps=4
+              - --logging_steps=10
+              - --save_steps=500
+              - --evaluation_strategy=steps
+              - --eval_steps=500
+
+            env:
+            - name: TRANSFORMERS_CACHE
+              value: "/cache/huggingface"
+            - name: HF_HOME
+              value: "/cache/huggingface"
+            - name: HF_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: huggingface-secret
+                  key: token
+            - name: WANDB_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: wandb-secret
+                  key: api-key
+            - name: WANDB_PROJECT
+              value: "huggingface-training"
+
+            volumeMounts:
+            - name: training-data
+              mountPath: /data
+            - name: output
+              mountPath: /output
+            - name: cache
+              mountPath: /cache
+            - name: workspace
+              mountPath: /workspace
+            - name: dshm
+              mountPath: /dev/shm
+
+          volumes:
+          - name: training-data
+            persistentVolumeClaim:
+              claimName: training-data-pvc
+          - name: output
+            persistentVolumeClaim:
+              claimName: model-output-pvc
+          - name: cache
+            persistentVolumeClaim:
+              claimName: hf-cache-pvc
+          - name: workspace
+            configMap:
+              name: training-scripts
+          - name: dshm
+            emptyDir:
+              medium: Memory
+              sizeLimit: "16Gi"

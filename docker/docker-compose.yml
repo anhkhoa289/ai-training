@@ -1,0 +1,121 @@
+version: '3.8'
+
+services:
+  # Training service với GPU
+  training:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.training
+      target: development
+    image: hf-training:latest
+    container_name: hf-training
+
+    # GPU support
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+
+    environment:
+      - TRANSFORMERS_CACHE=/cache/huggingface
+      - HF_HOME=/cache/huggingface
+      - HF_DATASETS_CACHE=/cache/datasets
+      - WANDB_API_KEY=${WANDB_API_KEY}
+      - HF_TOKEN=${HF_TOKEN}
+      - CUDA_VISIBLE_DEVICES=0
+
+    volumes:
+      - ../scripts:/workspace/scripts
+      - ../data:/data
+      - ../output:/output
+      - hf-cache:/cache
+      - training-logs:/workspace/logs
+
+    ports:
+      - "8888:8888"  # Jupyter
+      - "6006:6006"  # TensorBoard
+
+    command: >
+      bash -c "
+        pip install jupyter &&
+        jupyter notebook --ip=0.0.0.0 --port=8888 --no-browser --allow-root
+      "
+
+    stdin_open: true
+    tty: true
+
+    networks:
+      - ml-network
+
+  # TensorBoard service
+  tensorboard:
+    image: tensorflow/tensorflow:latest
+    container_name: tensorboard
+
+    volumes:
+      - training-logs:/logs
+
+    ports:
+      - "6007:6006"
+
+    command: tensorboard --logdir=/logs --host=0.0.0.0 --port=6006
+
+    networks:
+      - ml-network
+
+  # MLflow tracking server
+  mlflow:
+    image: ghcr.io/mlflow/mlflow:latest
+    container_name: mlflow
+
+    volumes:
+      - mlflow-data:/mlflow
+
+    ports:
+      - "5000:5000"
+
+    command: >
+      mlflow server
+      --host 0.0.0.0
+      --port 5000
+      --backend-store-uri sqlite:///mlflow/mlflow.db
+      --default-artifact-root /mlflow/artifacts
+
+    networks:
+      - ml-network
+
+  # Inference API service
+  inference:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.inference
+    image: hf-inference:latest
+    container_name: hf-inference
+
+    environment:
+      - MODEL_PATH=/models/best_model
+
+    volumes:
+      - ../output:/models
+      - ../inference:/app
+
+    ports:
+      - "8000:8000"
+
+    networks:
+      - ml-network
+
+volumes:
+  hf-cache:
+    driver: local
+  training-logs:
+    driver: local
+  mlflow-data:
+    driver: local
+
+networks:
+  ml-network:
+    driver: bridge
