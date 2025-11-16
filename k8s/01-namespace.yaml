@@ -1,0 +1,7 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: ml-training
+  labels:
+    name: ml-training
+    purpose: ai-model-training
